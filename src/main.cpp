@@ -20,7 +20,7 @@ static const char *TAG = "main";
 
 #define I2S_PORT I2S_NUM_0
 
-int16_t sBuffer[N];
+int32_t sBuffer[N];
 
 CRGB leds[WS2812_NUM_LEDS];
 
@@ -42,7 +42,8 @@ void setup_i2s() {
   const i2s_config_t i2s_config = {
       .mode = i2s_mode_t(I2S_MODE_MASTER | I2S_MODE_RX),
       .sample_rate = SAMPLE_RATE,
-      .bits_per_sample = i2s_bits_per_sample_t(16),
+      // The INMP441 requires 64 clocks per stereo frame, so each slot must be 32 bits.
+      .bits_per_sample = I2S_BITS_PER_SAMPLE_32BIT,
       .channel_format = I2S_CHANNEL_FMT_ONLY_LEFT,
       .communication_format = i2s_comm_format_t(I2S_COMM_FORMAT_STAND_I2S),
       .intr_alloc_flags = 0,
@@ -84,13 +85,13 @@ void setup() {
 
 void loop() {
   size_t bytesIn = 0;
-  esp_err_t result = i2s_read(I2S_PORT, &sBuffer, N * sizeof(int16_t), &bytesIn,
+  esp_err_t result = i2s_read(I2S_PORT, sBuffer, sizeof(sBuffer), &bytesIn,
                               portMAX_DELAY);
 
   if (result != ESP_OK)
     return;
 
-  int16_t samples_read = bytesIn / sizeof(int16_t);
+  int16_t samples_read = bytesIn / sizeof(sBuffer[0]);
 
   if (!samples_read)
     return;
@@ -98,7 +99,7 @@ void loop() {
   float energy_sum = 0.0f;
 
   for (int16_t i = 0; i < samples_read; ++i) {
-    float s = static_cast<float>(sBuffer[i]);
+    float s = sBuffer[i] / 65536.0f;
     float temp = BiquadUpdate(&bq, s);
     energy_sum += temp * temp;
   }
