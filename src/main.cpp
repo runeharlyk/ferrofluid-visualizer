@@ -16,7 +16,7 @@ static const char *TAG = "main";
 
 #define SAMPLE_RATE 16000
 #define N 64
-#define LOWPASS 150
+#define LOWPASS 350
 
 #define I2S_PORT I2S_NUM_0
 
