@@ -1,4 +1,4 @@
-#include <Arduino.h>
+#include <math.h>
 #include "BiquadFilterTypes.h"
 
 #ifndef PI

@@ -1,10 +1,7 @@
-#include "Biquad.h"
-#include "esp_dsp.h"
+#include "BeatDriver.h"
 #include <Arduino.h>
-#include <BiquadFilterTypes.h>
 #include <FastLED.h>
 #include <driver/i2s.h>
-#include <dsps_fft2r.h>
 
 #ifndef WS2812_NUM_LEDS
 #define WS2812_NUM_LEDS 6
@@ -20,21 +17,18 @@ static const char *TAG = "main";
 
 #define I2S_PORT I2S_NUM_0
 
+#define LED_IDLE 20
+#define LED_PEAK 127
+#define BLOCKS_PER_REPORT 4
+
 int32_t sBuffer[N];
 
 CRGB leds[WS2812_NUM_LEDS];
 
-float rms = 0;
+BeatDriver beatDriver(SAMPLE_RATE, N, LOWPASS);
 
-Biquad bq;
-
-inline float lerp(float start, float end, float t) {
-  return (1 - t) * start + t * end;
-}
-
-void updateLeds(float amplitude) {
-  for (int i = 0; i < WS2812_NUM_LEDS; i++)
-    leds[i] = CRGB(amplitude, amplitude, amplitude);
+void updateLeds(uint8_t brightness) {
+  fill_solid(leds, WS2812_NUM_LEDS, CRGB(brightness, brightness, brightness));
   FastLED.show();
 }
 
@@ -70,9 +64,6 @@ void setup() {
   FastLED.addLeds<CHIPSET, WS2812_PIN, COLOR_ORDER>(leds, WS2812_NUM_LEDS)
       .setCorrection(TypicalLEDStrip);
 
-  BiquadInit(&bq);
-  BiquadLowpass(&bq, 0.707, LOWPASS, SAMPLE_RATE);
-
   delay(1000);
   pinMode(EN_PIN, OUTPUT);
   analogWrite(EN_PIN, 0);
@@ -80,35 +71,30 @@ void setup() {
   setup_i2s();
 
   delay(500);
-  updateLeds(127);
+  updateLeds(LED_IDLE);
 }
 
 void loop() {
   size_t bytesIn = 0;
-  esp_err_t result = i2s_read(I2S_PORT, sBuffer, sizeof(sBuffer), &bytesIn,
-                              portMAX_DELAY);
+  esp_err_t result =
+      i2s_read(I2S_PORT, sBuffer, sizeof(sBuffer), &bytesIn, portMAX_DELAY);
 
-  if (result != ESP_OK)
+  if (result != ESP_OK || bytesIn != sizeof(sBuffer))
     return;
 
-  int16_t samples_read = bytesIn / sizeof(sBuffer[0]);
+  float samples[N];
+  for (size_t i = 0; i < N; ++i)
+    samples[i] = sBuffer[i] / 65536.0f; // 16-bit sample units
 
-  if (!samples_read)
+  const float drive = beatDriver.process(samples);
+  analogWrite(EN_PIN, static_cast<int>(drive * 255));
+
+  static uint8_t blocks = 0;
+  if (++blocks < BLOCKS_PER_REPORT)
     return;
+  blocks = 0;
 
-  float energy_sum = 0.0f;
-
-  for (int16_t i = 0; i < samples_read; ++i) {
-    float s = sBuffer[i] / 65536.0f;
-    float temp = BiquadUpdate(&bq, s);
-    energy_sum += temp * temp;
-  }
-
-  float new_rms = min(sqrt(energy_sum / samples_read), 255.f);
-
-  rms = (new_rms > rms) ? new_rms : lerp(rms, new_rms, 0.1);
-
-  Serial.printf("%f\n", rms);
-
-  analogWrite(EN_PIN, static_cast<int>(rms));
+  updateLeds(LED_IDLE + drive * (LED_PEAK - LED_IDLE));
+  Serial.printf("level:%.1f,baseline:%.1f,drive:%.2f\n", beatDriver.level(),
+                beatDriver.baseline(), drive);
 }

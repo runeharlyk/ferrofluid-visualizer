@@ -20,25 +20,27 @@ Built on an ESP32 with an electro magnet, some leds and an I2S microphone.
 
 ## 🧮 Processing
 
-To detect beats we are calculating the energy of the microphone signal.
-We firstly use a biquad filter as low pass to isolate the beat frequencies.
+The magnet pulls once per beat and then lets go, so the fluid jumps and falls instead of hovering.
 
-<!-- But we have to keep in mind what frequencies we are looking for to mitigate the aliasing artifacts. -->
+The microphone is sampled at $f_s=16000$ Hz in blocks of $N=64$ samples (4 ms).
+Each block goes through these steps:
 
-Let say we sample with a rate of $f_s=16000$,
-a window size of $N=64$ and is looking for the energy of frequencies between $[0-f_c[$ where $f_c=150hz$.
+1. A biquad low pass keeps the bass, below $f_c=350$ Hz.
+2. The level is the RMS of the last 7 blocks (28 ms), $E_{RMS}=\sqrt{\frac{1}{M}\sum_{i}x_i^2}$ with $M=7N$, long enough to cover a full cycle of a 40 Hz tone.
+3. A beat is a level at least 1.5 times its recent average.
+   Another beat can only follow once the level has dropped back near the average, so a held bass note counts once.
+4. A beat holds the magnet on for 80 ms and then releases it.
+   The strength is relative to the loudest recent level, so quiet and loud music move the fluid alike.
 
-We calculate the energy of the low pass filtered sampled signal using rms:
+The tuning constants are at the top of `src/BeatDriver.cpp`.
+The firmware prints `level`, `baseline` and `drive` over serial, which a serial plotter can graph while tuning.
 
-$E_{RMS}=\sqrt{\frac{1}{N}\sum_{i}x_i^2}$
+The detector has no Arduino dependency and is tested on the computer with synthetic audio:
 
-If the energy is higher than the previous energy sample, we update to that value else we do a linear interpolation.
-
-This helps with spikes, as the magnet has time to attract the fluid before settling down.
-
-<!-- This can be use to calculate the bin size of $bin_{size}=\lceil\frac{f_c \cdot N}{f_s}\rceil\approx 10$ . -->
-
-<!-- We are only interested in the max energy (or total), as a beat does not have to fill the range. -->
+```sh
+g++ -std=c++14 -Isrc test/host/beat_driver_test.cpp src/BeatDriver.cpp src/Biquad.cpp src/BiquadFilterTypes.cpp -o beat_driver_test
+./beat_driver_test
+```
 
 ## 📃 Bill of Materials (BOM)
 
@@ -47,7 +49,7 @@ This helps with spikes, as the magnet has time to attract the fluid before settl
 | ESP32                           | Brain of the system  | Yes      |
 | Ferrofluid in bottle            | Little alien         | Yes      |
 | D50H27mm 55KG, DC 12V           | Electromagnet        | Yes      |
-| D880 or any other suited mosfet | Electromagnet driver | Yes      |
+| D880 or other NPN transistor    | Electromagnet driver | Yes      |
 | N4007 or any other suited diode | Flyback diode        | Yes      |
 | 1k Resistor                     |                      | Yes      |
 | MT3608                          | Step up for driver   | Yes      |
